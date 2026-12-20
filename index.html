@@ -35,6 +35,7 @@ main{display:grid;grid-template-columns:1fr 260px;min-height:0}
 #chart,#rsi{position:absolute;inset:0}
 #rsiwrap{position:relative;height:150px;border-top:1px solid var(--line);display:none}
 #rsilabel{position:absolute;left:12px;top:4px;z-index:2;color:var(--mute);font-size:11px;pointer-events:none}
+#cdl{position:absolute;right:0;z-index:3;display:none;text-align:center;font:600 11px/18px Inter,'Segoe UI',system-ui,sans-serif;color:#fff;pointer-events:none;font-variant-numeric:tabular-nums}
 #legend{position:absolute;left:12px;top:8px;z-index:2;display:flex;gap:10px;flex-wrap:wrap;font-variant-numeric:tabular-nums;pointer-events:none}
 #legend .n{font-weight:600}.k{color:var(--mute)}
 aside{border-left:1px solid var(--line);background:var(--panel);overflow-y:auto}
@@ -58,7 +59,7 @@ aside h2{margin:0;padding:10px 12px;font-size:12px;color:var(--mute);font-weight
 <div id="info"></div>
 <main>
   <div class="chartwrap">
-    <div class="cbox"><div id="legend"></div><div id="chart"></div></div>
+    <div class="cbox"><div id="legend"></div><div id="cdl"></div><div id="chart"></div></div>
     <div id="rsiwrap"><div id="rsilabel">RSI 14</div><div id="rsi"></div></div>
   </div>
   <aside><h2>Watchlist</h2><div id="wl"></div><div id="status">Connecting…</div></aside>
@@ -90,8 +91,25 @@ function rsi(a,n){const out=a.map(()=>null);let g=0,l=0;for(let i=1;i<a.length;i
 const pts=(arr,f=x=>x)=>arr.map((v,i)=>v===null?null:{time:data[i].time,value:f(v)}).filter(Boolean);
 
 function legend(b){const c=b.close>=b.open?'up':'dn';$('legend').innerHTML=`<span class="n">${sym} · ${tf}</span>`+['open','high','low','close'].map(k=>`<span><span class="k">${k[0].toUpperCase()}</span> <span class="${c}">${fmt(b[k])}</span></span>`).join('');}
-function info(){const t=tick[sym];if(!t){$('info').innerHTML='';return}
-  $('info').innerHTML=`<span class="p ${t.pct>=0?'up':'dn'}">${fmt(t.last)}</span><span><span class="l">24h change</span><span class="${t.pct>=0?'up':'dn'}">${t.pct>=0?'+':''}${t.pct.toFixed(2)}%</span></span><span><span class="l">24h high</span>${fmt(t.hi)}</span><span><span class="l">24h low</span>${fmt(t.lo)}</span><span><span class="l">24h volume (USDT)</span>${big(t.qv)}</span>`}
+const STEP={'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400,'1w':604800};
+function info(){const t=tick[sym];let h='';
+  if(t)h=`<span class="p ${t.pct>=0?'up':'dn'}">${fmt(t.last)}</span><span><span class="l">24h change</span><span class="${t.pct>=0?'up':'dn'}">${t.pct>=0?'+':''}${t.pct.toFixed(2)}%</span></span><span><span class="l">24h high</span>${fmt(t.hi)}</span><span><span class="l">24h low</span>${fmt(t.lo)}</span><span><span class="l">24h volume (USDT)</span>${big(t.qv)}</span>`;
+  h+='<span><span class="l">Candle closes in</span><span id="cd">–</span></span>';
+  $('info').innerHTML=h;cd()}
+function cd(){if(!data.length)return;
+  let s=Math.max(0,Math.round(data[data.length-1].time+STEP[tf]-Date.now()/1000));
+  const d=Math.floor(s/86400);s%=86400;const p=n=>String(n).padStart(2,'0'),hh=Math.floor(s/3600),mm=Math.floor(s%3600/60),ss=s%60;
+  const txt=(d?d+'d ':'')+(hh||d?p(hh)+':':'')+p(mm)+':'+p(ss);
+  const el=$('cd');if(el)el.textContent=txt;
+  const tag=$('cdl'),last=data[data.length-1];
+  if(!tag||!S.main)return;
+  const y=S.main.s.priceToCoordinate(last.close);
+  if(y==null||y<0){tag.style.display='none';return}
+  tag.style.display='block';tag.textContent=txt;
+  tag.style.width=chart.priceScale('right').width()+'px';
+  tag.style.top=(y+10)+'px';
+  tag.style.background=last.close>=last.open?'#2ebd85':'#f6465d'}
+setInterval(cd,1000);
 
 async function load(){
   $('status').textContent='Loading '+sym+'…';
@@ -115,7 +133,7 @@ function draw(){
   if(on.bb){['bu','bm','bl'].forEach((k,i)=>S[k]={s:chart.addLineSeries({color:i==1?'#4a6fa5':'#3d7bff',lineWidth:1,lineStyle:i==1?2:0,priceLineVisible:false,lastValueVisible:false})})}
   $('rsiwrap').style.display=on.rsi?'block':'none';
   if(on.rsi){S.rsi={s:rchart.addLineSeries({color:'#e6c34a',lineWidth:1,priceLineVisible:false}),rc:1};S.rsi.s.createPriceLine({price:70,color:'#f6465d',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:''});S.rsi.s.createPriceLine({price:30,color:'#2ebd85',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:''})}
-  fill();renderDr();chart.timeScale().fitContent();legend(data[data.length-1]);
+  fill();renderDr();chart.timeScale().fitContent();legend(data[data.length-1]);setTimeout(cd,50);
 }
 function fill(){
   const c=closes();
@@ -131,7 +149,7 @@ function connect(){
   ws=new WebSocket(WS+sym.toLowerCase()+'@kline_'+tf);
   ws.onmessage=m=>{const k=JSON.parse(m.data).k,b={time:k.t/1000,open:+k.o,high:+k.h,low:+k.l,close:+k.c,v:+k.v};
     const last=data[data.length-1];if(last&&last.time===b.time)data[data.length-1]=b;else data.push(b);
-    fill();legend(b);if(tick[sym]){tick[sym].last=b.close;info()}renderWl()};
+    fill();legend(b);if(tick[sym]){tick[sym].last=b.close;info()}renderWl();cd()};
   ws.onclose=()=>setTimeout(connect,3000);
 }
 chart.subscribeCrosshairMove(p=>{if(!p.time)return data.length&&legend(data[data.length-1]);const b=data.find(d=>d.time===p.time);if(b)legend(b)});
