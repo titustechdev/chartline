@@ -60,6 +60,12 @@ main{display:grid;grid-template-columns:1fr 260px;min-height:0}
 #msg{min-height:18px;margin-top:8px;font-size:12px}
 .x{color:var(--mute);text-align:center;cursor:pointer;padding:0 2px}
 .x:hover{color:var(--dn)}
+.note{padding:8px 12px;color:var(--mute);font-size:11px}
+.alf{display:flex;gap:6px;padding:8px 12px}
+.alf input{flex:1;min-width:0;background:#0e1218;border:1px solid var(--line);border-radius:6px;color:var(--text);padding:6px 8px;font:inherit}
+.alrow{display:grid;grid-template-columns:1fr auto 16px;gap:10px;padding:6px 12px;font-variant-numeric:tabular-nums}
+.alrow.dim{opacity:.5}
+#toast{position:fixed;top:16px;right:16px;z-index:30;display:none;background:var(--panel);border:1px solid var(--acc);border-radius:8px;padding:12px 16px;font-weight:600;box-shadow:0 6px 24px rgba(0,0,0,.5)}
 #legend{position:absolute;left:12px;top:8px;z-index:2;display:flex;gap:10px;flex-wrap:wrap;font-variant-numeric:tabular-nums;pointer-events:none}
 #legend .n{font-weight:600}.k{color:var(--mute)}
 aside{border-left:1px solid var(--line);background:var(--panel);overflow-y:auto}
@@ -87,7 +93,8 @@ aside h2{margin:0;padding:10px 12px;font-size:12px;color:var(--mute);font-weight
     <div class="cbox"><div id="legend"></div><div id="cdl"></div><div id="chart"></div></div>
     <div id="rsiwrap"><div id="rsilabel">RSI 14</div><div id="rsi"></div></div>
   </div>
-  <aside><h2>Watchlist</h2><div id="wl"></div><div id="status">Connecting…</div></aside>
+  <aside><h2>Watchlist</h2><div id="wl"></div><h2>Alerts</h2><div class="alf"><input id="alp" type="number" step="any" min="0" placeholder="Alert price"><button id="alb" class="on">Add</button></div><div id="al"></div><div class="note">Alerts work while this page is open in your browser.</div><div id="status">Connecting…</div></aside>
+<div id="toast" role="status"></div>
 </main>
 <div id="modal"><div class="box" role="dialog" aria-modal="true">
   <h3 id="mt">Log in</h3><p id="ms">Save your watchlist and drawings to your account.</p>
@@ -182,12 +189,12 @@ function connect(){
   ws=new WebSocket(WS+sym.toLowerCase()+'@kline_'+tf);
   ws.onmessage=m=>{const k=JSON.parse(m.data).k,b={time:k.t/1000,open:+k.o,high:+k.h,low:+k.l,close:+k.c,v:+k.v};
     const last=data[data.length-1];if(last&&last.time===b.time)data[data.length-1]=b;else data.push(b);
-    fill();legend(b);if(tick[sym]){tick[sym].last=b.close;info()}renderWl();cd()};
+    fill();legend(b);if(tick[sym]){tick[sym].last=b.close;info()}renderWl();cd();check()};
   ws.onclose=()=>setTimeout(connect,3000);
 }
 chart.subscribeCrosshairMove(p=>{if(!p.time)return data.length&&legend(data[data.length-1]);const b=data.find(d=>d.time===p.time);if(b)legend(b)});
 async function tickers(){
-  try{const r=await fetch(`${REST}/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(list))}`);(await r.json()).forEach(t=>tick[t.symbol]={last:+t.lastPrice,pct:+t.priceChangePercent,hi:+t.highPrice,lo:+t.lowPrice,qv:+t.quoteVolume});renderWl();info()}catch(e){}
+  try{const r=await fetch(`${REST}/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify([...new Set([...list,...alerts.filter(a=>!a.done).map(a=>a.sym)])]))}`);(await r.json()).forEach(t=>tick[t.symbol]={last:+t.lastPrice,pct:+t.priceChangePercent,hi:+t.highPrice,lo:+t.lowPrice,qv:+t.quoteVolume});renderWl();info();check()}catch(e){}
 }
 function renderWl(){
   $('wl').innerHTML=list.map(s=>{const t=tick[s]||{last:0,pct:0};return `<button class="row ${s===sym?'on':''}" data-s="${s}"><span class="t">${s.replace('USDT','')}</span><span>${t.last?fmt(t.last):'–'}</span><span class="${t.pct>=0?'up':'dn'}">${t.pct>=0?'+':''}${t.pct.toFixed(2)}%</span><span class="x" data-x="${s}" title="Remove">×</span></button>`}).join('');
@@ -195,7 +202,7 @@ function renderWl(){
   document.querySelectorAll('.row').forEach(r=>r.onclick=()=>pick(r.dataset.s));
 }
 function rm(s){if(list.length<2)return;list=list.filter(v=>v!==s);localStorage.setItem('wl',JSON.stringify(list));queueSave();renderWl()}
-function pick(s){sym=s;if(!list.includes(s)){list.unshift(s);localStorage.setItem('wl',JSON.stringify(list));queueSave();tickers()}renderWl();info();load()}
+function pick(s){sym=s;if(!list.includes(s)){list.unshift(s);localStorage.setItem('wl',JSON.stringify(list));queueSave();tickers()}renderWl();renderAl();info();load()}
 function btns(id,items,cur,fn){const box=$(id);box.innerHTML='';items.forEach(i=>{const b=document.createElement('button');b.textContent=i;if(i===cur)b.className='on';b.onclick=()=>{fn(i);btns(id,items,i,fn)};box.appendChild(b)})}
 btns('tfs',TFS,tf,v=>{tf=v;load()});
 btns('types',['Candles','Line','Area'],type,v=>{type=v;draw()});
@@ -212,11 +219,11 @@ document.addEventListener('click',e=>{if(!e.target.closest('.search'))$('res').s
 let tool='cursor',pend=null,drawings=JSON.parse(localStorage.getItem('dr')||'[]'),dobjs=[],plines=[];
 const saveDr=()=>{localStorage.setItem('dr',JSON.stringify(drawings));queueSave()};
 function clearDr(){dobjs.forEach(o=>{try{chart.removeSeries(o)}catch(e){}});plines.forEach(x=>{try{x.s.removePriceLine(x.l)}catch(e){}});dobjs=[];plines=[]}
-function renderDr(){clearDr();if(!S.main)return;drawings.filter(d=>d.sym===sym).forEach(d=>{
+function renderDr(){clearDr();if(!S.main)return;alerts.filter(a=>a.sym===sym&&!a.done).forEach(a=>plines.push({s:S.main.s,l:S.main.s.createPriceLine({price:a.price,color:'#3d7bff',lineWidth:1,lineStyle:0,axisLabelVisible:true,title:'Alert'})}));drawings.filter(d=>d.sym===sym).forEach(d=>{
   if(d.k==='h'){plines.push({s:S.main.s,l:S.main.s.createPriceLine({price:d.p1,color:'#f5a524',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:''})})}
   else{const s=chart.addLineSeries({color:'#f5a524',lineWidth:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});s.setData([{time:d.t1,value:d.p1},{time:d.t2,value:d.p2}].sort((x,y)=>x.time-y.time));dobjs.push(s)}})}
-const TOOLS=[['Cursor','cursor'],['Trend line','t'],['Horizontal line','h']];
-const HINTS={cursor:'',t:'Click the first point on the chart',h:'Click where the line should go'};
+const TOOLS=[['Cursor','cursor'],['Trend line','t'],['Horizontal line','h'],['Alert','a']];
+const HINTS={cursor:'',t:'Click the first point on the chart',h:'Click where the line should go',a:'Click the price level for your alert'};
 function setTool(k){tool=k;pend=null;document.querySelectorAll('#tools button[data-k]').forEach(b=>b.classList.toggle('on',b.dataset.k===k));$('hint').textContent=HINTS[k];$('chart').style.cursor=k==='cursor'?'':'crosshair'}
 TOOLS.forEach(([l,k])=>{const b=document.createElement('button');b.textContent=l;b.dataset.k=k;b.onclick=()=>setTool(k);$('tools').appendChild(b)});
 {const b=document.createElement('button');b.textContent='Clear drawings';b.onclick=()=>{drawings=drawings.filter(d=>d.sym!==sym);saveDr();renderDr()};$('tools').appendChild(b)}
@@ -224,10 +231,39 @@ setTool('cursor');
 chart.subscribeClick(p=>{
   if(tool==='cursor'||!p.time||!p.point||!S.main)return;
   const price=S.main.s.coordinateToPrice(p.point.y);if(price==null)return;
+  if(tool==='a'){addAlert(sym,price);setTool('cursor');return}
   if(tool==='h'){drawings.push({k:'h',sym,p1:price});saveDr();renderDr();setTool('cursor');return}
   if(!pend){pend={t:p.time,p:price};$('hint').textContent='Click the second point'}
   else{if(p.time!==pend.t){drawings.push({k:'t',sym,t1:pend.t,p1:pend.p,t2:p.time,p2:price});saveDr();renderDr()}setTool('cursor')}
 });
+
+
+// ---- price alerts ----
+let alerts=JSON.parse(localStorage.getItem('al')||'[]');
+const saveAl=()=>{localStorage.setItem('al',JSON.stringify(alerts));queueSave()};
+function addAlert(s,price){
+  const cur=(tick[s]&&tick[s].last)||(s===sym&&data.length?data[data.length-1].close:null);
+  if(cur==null||!isFinite(price)||price<=0)return;
+  alerts.push({id:Date.now().toString(36),sym:s,price:+(+price).toPrecision(8),dir:price>cur?'above':'below',done:false});
+  if('Notification' in window&&Notification.permission==='default')Notification.requestPermission();
+  saveAl();renderAl();renderDr();tickers()}
+function removeAlert(id){alerts=alerts.filter(a=>a.id!==id);saveAl();renderAl();renderDr()}
+function renderAl(){
+  $('alp').placeholder='Alert price for '+sym.replace('USDT','');
+  $('al').innerHTML=alerts.length?alerts.map(a=>`<div class="alrow ${a.done?'dim':''}"><span class="t">${a.sym.replace('USDT','')}</span><span>${a.done?'✓ hit ':a.dir+' '}${fmt(a.price)}</span><span class="x" data-a="${a.id}" title="Remove">×</span></div>`).join(''):'<div class="note">No alerts yet.</div>';
+  document.querySelectorAll('[data-a]').forEach(x=>x.onclick=()=>removeAlert(x.dataset.a))}
+function beep(){try{const c=new (window.AudioContext||window.webkitAudioContext)();[0,.25,.5].forEach(d=>{const o=c.createOscillator(),g=c.createGain();o.connect(g);g.connect(c.destination);o.frequency.value=880;g.gain.setValueAtTime(.15,c.currentTime+d);g.gain.exponentialRampToValueAtTime(.001,c.currentTime+d+.2);o.start(c.currentTime+d);o.stop(c.currentTime+d+.22)})}catch(e){}}
+function toast(m){const e=$('toast');e.textContent=m;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',9000)}
+function check(){let hit=false;
+  alerts.forEach(a=>{if(a.done)return;const t=tick[a.sym];if(!t||!t.last)return;
+    if((a.dir==='above'&&t.last>=a.price)||(a.dir==='below'&&t.last<=a.price)){
+      a.done=true;a.at=Date.now();hit=true;
+      const m=a.sym+' '+(a.dir==='above'?'went above ':'fell below ')+fmt(a.price);
+      toast('🔔 '+m);if('Notification' in window&&Notification.permission==='granted')new Notification('Chartline alert',{body:m})}});
+  if(hit){beep();saveAl();renderAl();renderDr()}}
+$('alb').onclick=()=>{const v=parseFloat($('alp').value);if(!isFinite(v)||v<=0)return;addAlert(sym,v);$('alp').value=''};
+$('alp').onkeydown=e=>{if(e.key==='Enter')$('alb').click()};
+renderAl();
 
 // ---- accounts (Supabase) ----
 const SB_URL='https://trkdkumtpoujztnheikz.supabase.co',SB_KEY='sb_publishable_3XJI_bS1rrEAY6N2_y00pw_-o8dAykd';
@@ -235,16 +271,21 @@ const sb=supabase.createClient(SB_URL,SB_KEY);
 let user=null,saveT=null,mode='in';
 function queueSave(){if(!user)return;clearTimeout(saveT);saveT=setTimeout(saveCloud,800)}
 async function saveCloud(){if(!user)return;
-  const {error}=await sb.from('user_data').upsert({user_id:user.id,watchlist:list,drawings:drawings,updated_at:new Date().toISOString()},{onConflict:'user_id'});
+  const row={user_id:user.id,watchlist:list,drawings:drawings,alerts:alerts,updated_at:new Date().toISOString()};
+  let {error}=await sb.from('user_data').upsert(row,{onConflict:'user_id'});
+  if(error&&/alerts/i.test(error.message)){delete row.alerts;({error}=await sb.from('user_data').upsert(row,{onConflict:'user_id'}))}
   if(error)console.warn('save failed',error.message)}
 async function loadCloud(){if(!user)return;
-  const {data,error}=await sb.from('user_data').select('watchlist,drawings').eq('user_id',user.id).maybeSingle();
-  if(error){console.warn('load failed',error.message);return}
+  let q=await sb.from('user_data').select('watchlist,drawings,alerts').eq('user_id',user.id).maybeSingle();
+  if(q.error&&/alerts/i.test(q.error.message))q=await sb.from('user_data').select('watchlist,drawings').eq('user_id',user.id).maybeSingle();
+  if(q.error){console.warn('load failed',q.error.message);return}
+  const data=q.data;
   if(data){
     if(Array.isArray(data.watchlist)&&data.watchlist.length)list=data.watchlist;
     if(Array.isArray(data.drawings))drawings=data.drawings;
-    localStorage.setItem('wl',JSON.stringify(list));localStorage.setItem('dr',JSON.stringify(drawings));
-    renderWl();tickers();if(S.main)renderDr();
+    if(Array.isArray(data.alerts))alerts=data.alerts;
+    localStorage.setItem('wl',JSON.stringify(list));localStorage.setItem('dr',JSON.stringify(drawings));localStorage.setItem('al',JSON.stringify(alerts));
+    renderWl();renderAl();tickers();if(S.main)renderDr();
   }else{await saveCloud()}
 }
 function renderAuth(){const a=$('auth');
@@ -278,7 +319,7 @@ $('go').onclick=async()=>{
   $('go').disabled=false};
 sb.auth.onAuthStateChange((ev,session)=>{user=session?session.user:null;renderAuth();if(user)setTimeout(loadCloud,0)});
 renderAuth();
-tickers();setInterval(tickers,10000);load();
+tickers();setInterval(tickers,5000);load();
 </script>
 </body>
 </html>
